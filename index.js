@@ -968,7 +968,7 @@ router.post("/getAnexos", async (req, res) => {
   try {
     const sheets = google.sheets({ version: "v4", auth: jwtClient });
     const spreadsheetId = "1hPcfadtsMrTOQmH-fDqk4d1pPDxYPbZ712Xv4ppEg3Y";
-    const range = "ANEXOS_TEC!A1:AM1000";
+    const range = "ANEXOS_TEC!A1:AO1000";
 
     const response = await sheets.spreadsheets.values.get({
       spreadsheetId,
@@ -994,7 +994,7 @@ router.post("/updateAnexo", async (req, res) => {
   try {
     const { updateData, id } = req.body;
     const spreadsheetId = "1hPcfadtsMrTOQmH-fDqk4d1pPDxYPbZ712Xv4ppEg3Y";
-    const range = "ANEXOS_TEC!A1:AM1000";
+    const range = "ANEXOS_TEC!A1:AO1000";
     const sheets = google.sheets({ version: "v4", auth: jwtClient });
 
     const responseSheet = await sheets.spreadsheets.values.get({
@@ -1010,7 +1010,14 @@ router.post("/updateAnexo", async (req, res) => {
       return res.status(404).json({ error: "ID no encontrado", status: false });
     }
 
-    const updatedRange = `ANEXOS_TEC!A${rowIndex + 1}:AM${rowIndex + 1}`;
+    if (/^(aprobado|aprobada|si|sí|true)$/i.test(String(currentValues[rowIndex][40] || "").trim())) {
+      return res.status(423).json({
+        error: "El anexo técnico ya fue aprobado y no puede modificarse",
+        status: false,
+      });
+    }
+
+    const updatedRange = `ANEXOS_TEC!A${rowIndex + 1}:AO${rowIndex + 1}`;
     const sheetsResponse = await sheets.spreadsheets.values.update({
       spreadsheetId,
       range: updatedRange,
@@ -1044,7 +1051,7 @@ router.post("/deleteAnexo", async (req, res) => {
     }
 
     const spreadsheetId = "1hPcfadtsMrTOQmH-fDqk4d1pPDxYPbZ712Xv4ppEg3Y";
-    const range = "ANEXOS_TEC!A1:AM1000";
+    const range = "ANEXOS_TEC!A1:AO1000";
     const sheets = google.sheets({ version: "v4", auth: jwtClient });
 
     const responseSheet = await sheets.spreadsheets.values.get({
@@ -1060,8 +1067,15 @@ router.post("/deleteAnexo", async (req, res) => {
       return res.status(404).json({ error: "ID no encontrado", status: false });
     }
 
+    if (/^(aprobado|aprobada|si|sí|true)$/i.test(String(currentValues[rowIndex][40] || "").trim())) {
+      return res.status(423).json({
+        error: "El anexo técnico ya fue aprobado y no puede eliminarse",
+        status: false,
+      });
+    }
+
     const emptyRow = ["", "", "", "", "", "", "", "", "", "", "", "", ""];
-    const updateRange = `ANEXOS_TEC!A${rowIndex + 1}:AM${rowIndex + 1}`;
+    const updateRange = `ANEXOS_TEC!A${rowIndex + 1}:AO${rowIndex + 1}`;
 
     await sheets.spreadsheets.values.update({
       spreadsheetId,
@@ -1134,7 +1148,7 @@ router.post("/updatePractice", async (req, res) => {
       PRACTICAS: "K",
       PRACTICA_ESCENARIO: "O",
       PRACTICA_ESCENARIO_GRUPO: "M",
-      ANEXOS_TEC: "AN",
+      ANEXOS_TEC: "AO",
       ESQUEMAS: "T",
       HORARIOS: "S",
       RESUMEN_ASIGNATURAS: "L",
@@ -1153,6 +1167,16 @@ router.post("/updatePractice", async (req, res) => {
     const rowIndex = currentValues.findIndex((row) => row[0] == id);
     if (rowIndex === -1) {
       return res.status(404).json({ error: "ID no encontrado", status: false });
+    }
+
+    if (
+      sheetName === "ANEXOS_TEC" &&
+      /^(aprobado|aprobada|si|sí|true)$/i.test(String(currentValues[rowIndex][40] || "").trim())
+    ) {
+      return res.status(423).json({
+        error: "El anexo técnico ya fue aprobado y no puede modificarse",
+        status: false,
+      });
     }
 
     // Actualizar la fila

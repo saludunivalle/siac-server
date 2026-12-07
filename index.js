@@ -528,6 +528,86 @@ router.post("/upsertResponsableEscenario", async (req, res) => {
   }
 });
 
+// Reemplaza notas por escenario o servicios por práctica-escenario.
+// Se conservan nueve columnas y se identifica el alcance por programa + su llave correspondiente.
+router.post("/replacePracticaEscenarioDetails", async (req, res) => {
+  try {
+    const {
+      sheetName: requestSheetName,
+      targetSheetName,
+      rows = [],
+      id_programa,
+      id_practica_escenario,
+      id_escenario,
+    } = req.body;
+    const sheetName = targetSheetName || requestSheetName;
+    const allowedSheets = new Set([
+      "NOTAS_PRACTICA_ESCENARIO",
+      "SERVICIOS_PRACTICA_ESCENARIO",
+    ]);
+    if (!allowedSheets.has(sheetName) || !id_programa || (!id_practica_escenario && !id_escenario)) {
+      return res.status(400).json({ status: false, error: "Datos incompletos" });
+    }
+    const spreadsheetId = "1hPcfadtsMrTOQmH-fDqk4d1pPDxYPbZ712Xv4ppEg3Y";
+    const range = `${sheetName}!A1:I1000`;
+    const sheets = google.sheets({ version: "v4", auth: jwtClient });
+    const responseSheet = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range,
+      key: process.env.key,
+    });
+    const values = responseSheet.data.values || [];
+    const headers = values[0] || [];
+    const normalize = (value) =>
+      String(value || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]/g, "");
+    const programIndex = headers.findIndex((header) => normalize(header) === "idprograma");
+    const relationIndex = headers.findIndex((header) => normalize(header) === "idpracticaescenario");
+    const scenarioIndex = headers.findIndex((header) => normalize(header) === "idescenario");
+    const scopeValue = id_practica_escenario || id_escenario;
+    const scopeIndex = id_practica_escenario
+      ? (relationIndex >= 0 ? relationIndex : 2)
+      : (scenarioIndex >= 0 ? scenarioIndex : 4);
+    const matchingRows = [];
+    values.slice(1).forEach((candidate, index) => {
+      const candidateProgram = candidate[programIndex >= 0 ? programIndex : 1];
+      const candidateScope = candidate[scopeIndex];
+      if (
+        String(candidateProgram || "").trim() === String(id_programa).trim() &&
+        String(candidateScope || "").trim() === String(scopeValue).trim()
+      ) {
+        matchingRows.push(index + 2);
+      }
+    });
+    for (const rowNumber of matchingRows) {
+      await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range: `${sheetName}!A${rowNumber}:I${rowNumber}`,
+        valueInputOption: "RAW",
+        resource: { values: [["", "", "", "", "", "", "", "", ""]] },
+        key: process.env.key,
+      });
+    }
+    if (Array.isArray(rows) && rows.length > 0) {
+      const nextRow = Math.max(values.length + 1, 2);
+      await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range: `${sheetName}!A${nextRow}:I${nextRow + rows.length - 1}`,
+        valueInputOption: "RAW",
+        resource: { values: rows.map((row) => row.slice(0, 9)) },
+        key: process.env.key,
+      });
+    }
+    return res.status(200).json({ status: true, replaced: matchingRows.length });
+  } catch (error) {
+    console.error("Error al reemplazar detalles práctica-escenario:", error);
+    return res.status(400).json({ status: false, error: "No se pudieron guardar los detalles" });
+  }
+});
+
 // Inserta o actualiza un resumen por la llave lógica programa + asignatura + período.
 // Esto evita duplicados aunque una fila histórica no tenga un ID válido.
 router.post("/upsertResumenAsignatura", async (req, res) => {
@@ -645,6 +725,12 @@ router.post("/docServ", async (req, res) => {
         break;
       case "RESPONSABLES_ESCENARIO":
         range = "RESPONSABLES_ESCENARIO!A1:I1000";
+        break;
+      case "NOTAS_PRACTICA_ESCENARIO":
+        range = "NOTAS_PRACTICA_ESCENARIO!A1:I1000";
+        break;
+      case "SERVICIOS_PRACTICA_ESCENARIO":
+        range = "SERVICIOS_PRACTICA_ESCENARIO!A1:I1000";
         break;
       default:
         return res.status(400).json({ error: "Nombre de hoja no válido" });

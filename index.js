@@ -469,6 +469,65 @@ router.post("/sendDocServ", async (req, res) => {
   }
 });
 
+// Inserta o actualiza el responsable de coordinación de un escenario.
+// La llave lógica es id_programa + id_escenario.
+router.post("/upsertResponsableEscenario", async (req, res) => {
+  try {
+    const { row, id_programa, id_escenario } = req.body;
+    if (!Array.isArray(row) || !id_programa || !id_escenario) {
+      return res.status(400).json({ status: false, error: "Datos incompletos" });
+    }
+
+    const spreadsheetId = "1hPcfadtsMrTOQmH-fDqk4d1pPDxYPbZ712Xv4ppEg3Y";
+    const range = "RESPONSABLES_ESCENARIO!A1:I1000";
+    const sheets = google.sheets({ version: "v4", auth: jwtClient });
+    const responseSheet = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range,
+      key: process.env.key,
+    });
+    const values = responseSheet.data.values || [];
+    const headers = values[0] || [];
+    const normalize = (value) =>
+      String(value || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]/g, "");
+    const programIndex = headers.findIndex((header) =>
+      ["idprograma", "programa"].includes(normalize(header)),
+    );
+    const scenarioIndex = headers.findIndex((header) =>
+      ["idescenario", "escenario"].includes(normalize(header)),
+    );
+    const matchIndex = values.slice(1).findIndex((candidate) => {
+      const candidateProgram = candidate[programIndex >= 0 ? programIndex : 2];
+      const candidateScenario = candidate[scenarioIndex >= 0 ? scenarioIndex : 3];
+      return (
+        String(candidateProgram || "").trim() === String(id_programa).trim() &&
+        String(candidateScenario || "").trim() === String(id_escenario).trim()
+      );
+    });
+    const rowIndex = matchIndex >= 0 ? matchIndex + 2 : values.length + 1;
+    const updatedRange = `RESPONSABLES_ESCENARIO!A${rowIndex}:I${rowIndex}`;
+    const sheetsResponse = await sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: updatedRange,
+      valueInputOption: "RAW",
+      resource: { values: [row.slice(0, 9)] },
+      key: process.env.key,
+    });
+    return res.status(200).json({
+      status: sheetsResponse.status === 200,
+      updated: matchIndex >= 0,
+      row: rowIndex,
+    });
+  } catch (error) {
+    console.error("Error al guardar responsable por escenario:", error);
+    return res.status(400).json({ status: false, error: "No se pudo guardar el responsable" });
+  }
+});
+
 // Inserta o actualiza un resumen por la llave lógica programa + asignatura + período.
 // Esto evita duplicados aunque una fila histórica no tenga un ID válido.
 router.post("/upsertResumenAsignatura", async (req, res) => {
@@ -583,6 +642,9 @@ router.post("/docServ", async (req, res) => {
         break;
       case "RESUMEN_ASIGNATURAS":
         range = "RESUMEN_ASIGNATURAS!A1:L1000";
+        break;
+      case "RESPONSABLES_ESCENARIO":
+        range = "RESPONSABLES_ESCENARIO!A1:I1000";
         break;
       default:
         return res.status(400).json({ error: "Nombre de hoja no válido" });

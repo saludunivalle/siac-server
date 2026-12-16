@@ -71,8 +71,9 @@ const getSheetRange = (sheetName) => {
     Asig_X_Prog: "ASIG_X_PROG!A1:D1000",
     ASIGNATURAS: "ASIGNATURAS!A1:K1000",
     PRACTICAS: "PRACTICAS!A1:K1000",
-    PRACTICA_ESCENARIO: "PRACTICA_ESCENARIO!A1:O1000",
+    PRACTICA_ESCENARIO: "PRACTICA_ESCENARIO!A1:R1000",
     PRACTICA_ESCENARIO_GRUPO: "PRACTICA_ESCENARIO_GRUPO!A1:M1000",
+    TOTAL_BENEFICIARIOS_ESCENARIO: "TOTAL_BENEFICIARIOS_ESCENARIO!A1:D1000",
     ESQUEMAS: "ESQUEMAS!A1:T1000",
     HORARIIOS: "HORARIOS_PRACT!A1:O1000",
     HORARIOS: "HORARIOS!A1:S1000",
@@ -111,8 +112,9 @@ const handleSheetRequest = async (req, res, spreadsheetId) => {
           Asig_X_Prog: "ASIG_X_PROG!A1:D1000",
           ASIGNATURAS: "ASIGNATURAS!A1:K1000",
           PRACTICAS: "PRACTICAS!A1:K1000",
-          PRACTICA_ESCENARIO: "PRACTICA_ESCENARIO!A1:O1000",
+          PRACTICA_ESCENARIO: "PRACTICA_ESCENARIO!A1:R1000",
           PRACTICA_ESCENARIO_GRUPO: "PRACTICA_ESCENARIO_GRUPO!A1:M1000",
+          TOTAL_BENEFICIARIOS_ESCENARIO: "TOTAL_BENEFICIARIOS_ESCENARIO!A1:D1000",
           HORARIIOS: "HORARIOS_PRACT!A1:O1000",
           ESQUEMAS: "ESQUEMAS!A1:T1000",
           Esc_Practica: "ESC_PRACTICA!A1:T1000",
@@ -709,10 +711,13 @@ router.post("/docServ", async (req, res) => {
         range = "PRACTICAS!A1:K1000";
         break;
       case "PRACTICA_ESCENARIO":
-        range = "PRACTICA_ESCENARIO!A1:O1000";
+        range = "PRACTICA_ESCENARIO!A1:R1000";
         break;
       case "PRACTICA_ESCENARIO_GRUPO":
         range = "PRACTICA_ESCENARIO_GRUPO!A1:M1000";
+        break;
+      case "TOTAL_BENEFICIARIOS_ESCENARIO":
+        range = "TOTAL_BENEFICIARIOS_ESCENARIO!A1:D1000";
         break;
       case "ESQUEMAS":
         range = "ESQUEMAS!A1:T1000";
@@ -1286,6 +1291,236 @@ router.post("/sendPractice", async (req, res) => {
   }
 });
 
+router.post("/saveScenarioBeneficiaries", async (req, res) => {
+  try {
+    const { id_programa, id_escenario, total_estudiantes_beneficiados } =
+      req.body;
+    const programId = String(id_programa || "").trim();
+    const scenarioId = String(id_escenario || "").trim();
+    const total = String(total_estudiantes_beneficiados ?? "").trim();
+
+    if (
+      !programId ||
+      !scenarioId ||
+      (total !== "" && (!/^\d+$/.test(total) || Number(total) < 0))
+    ) {
+      return res.status(400).json({
+        error: "Programa, escenario o total no válidos",
+        status: false,
+      });
+    }
+
+    const normalizeHeader = (value) =>
+      String(value || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+    const normalizeId = (value) => String(value || "").trim().toLowerCase();
+    const spreadsheetId = "1hPcfadtsMrTOQmH-fDqk4d1pPDxYPbZ712Xv4ppEg3Y";
+    const range = "TOTAL_BENEFICIARIOS_ESCENARIO!A1:D1000";
+    const sheets = google.sheets({ version: "v4", auth: jwtClient });
+    const responseSheet = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range,
+      key: process.env.key,
+    });
+    const rows = responseSheet.data.values || [];
+    const headers = rows[0] || [];
+    const columnIndexes = {
+      id: headers.findIndex((header) => normalizeHeader(header) === "idtotal"),
+      program: headers.findIndex(
+        (header) => normalizeHeader(header) === "idprograma",
+      ),
+      scenario: headers.findIndex(
+        (header) => normalizeHeader(header) === "idescenario",
+      ),
+      total: headers.findIndex(
+        (header) =>
+          normalizeHeader(header) === "totalestudiantesbeneficiados",
+      ),
+    };
+
+    if (Object.values(columnIndexes).some((index) => index < 0)) {
+      return res.status(400).json({
+        error: "Faltan encabezados requeridos en la hoja de totales",
+        status: false,
+      });
+    }
+
+    const rowIndex = rows.findIndex(
+      (row, index) =>
+        index > 0 &&
+        normalizeId(row[columnIndexes.program]) === normalizeId(programId) &&
+        normalizeId(row[columnIndexes.scenario]) === normalizeId(scenarioId),
+    );
+    const columnName = (index) => {
+      let column = "";
+      let dividend = index + 1;
+      while (dividend > 0) {
+        const remainder = (dividend - 1) % 26;
+        column = String.fromCharCode(65 + remainder) + column;
+        dividend = Math.floor((dividend - 1) / 26);
+      }
+      return column;
+    };
+
+    let updatedRange;
+    let values;
+    if (rowIndex > 0) {
+      updatedRange = `TOTAL_BENEFICIARIOS_ESCENARIO!${columnName(
+        columnIndexes.total,
+      )}${rowIndex + 1}`;
+      values = [[total]];
+    } else {
+      const newRow = Array(headers.length).fill("");
+      newRow[columnIndexes.id] = `${programId}-${scenarioId}`;
+      newRow[columnIndexes.program] = programId;
+      newRow[columnIndexes.scenario] = scenarioId;
+      newRow[columnIndexes.total] = total;
+      updatedRange = `TOTAL_BENEFICIARIOS_ESCENARIO!A${rows.length + 1}`;
+      values = [newRow];
+    }
+
+    const sheetsResponse = await sheets.spreadsheets.values.update({
+      spreadsheetId,
+      range: updatedRange,
+      valueInputOption: "RAW",
+      resource: { values },
+      key: process.env.key,
+    });
+
+    if (sheetsResponse.status === 200) {
+      return res.status(200).json({
+        success: "Total del escenario actualizado correctamente",
+        status: true,
+      });
+    }
+
+    return res.status(400).json({
+      error: "No se pudo guardar el total del escenario",
+      status: false,
+    });
+  } catch (error) {
+    console.error("Error guardando total de beneficiarios:", error);
+    return res.status(400).json({
+      error: error.message || "Error en la conexión",
+      status: false,
+    });
+  }
+});
+
+router.post("/updatePracticeFields", async (req, res) => {
+  try {
+    const { id, fields } = req.body;
+    const allowedFields = new Set([
+      "observa",
+      "actuaguiadoasesorado",
+      "actuaobservado",
+    ]);
+    const normalizeHeader = (value) =>
+      String(value || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+
+    if (!id || !fields || typeof fields !== "object" || Array.isArray(fields)) {
+      return res.status(400).json({ error: "Datos faltantes", status: false });
+    }
+
+    const entries = Object.entries(fields);
+    if (
+      !entries.length ||
+      entries.some(
+        ([field, value]) =>
+          !allowedFields.has(normalizeHeader(field)) ||
+          !(
+            value === "" ||
+            ((typeof value === "string" || typeof value === "number") &&
+              String(value).trim() !== "" &&
+              Number.isFinite(Number(value)) &&
+              Number(value) >= 0)
+          ),
+      )
+    ) {
+      return res.status(400).json({
+        error: "Campos de delegación o duración no válidos",
+        status: false,
+      });
+    }
+
+    const spreadsheetId = "1hPcfadtsMrTOQmH-fDqk4d1pPDxYPbZ712Xv4ppEg3Y";
+    const range = "PRACTICA_ESCENARIO!A1:R1000";
+    const sheets = google.sheets({ version: "v4", auth: jwtClient });
+    const responseSheet = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range,
+      key: process.env.key,
+    });
+    const rows = responseSheet.data.values || [];
+    const headers = rows[0] || [];
+    const rowIndex = rows.findIndex(
+      (row, index) =>
+        index > 0 && String(row[0] || "").trim() === String(id).trim(),
+    );
+
+    if (rowIndex === -1) {
+      return res.status(404).json({ error: "ID no encontrado", status: false });
+    }
+
+    const data = entries.map(([field, value]) => {
+      const normalizedField = normalizeHeader(field);
+      const columnIndex = headers.findIndex(
+        (header, index) =>
+          index >= 15 && normalizeHeader(header) === normalizedField,
+      );
+      if (columnIndex === -1) {
+        throw new Error(`No se encontró la columna ${field}`);
+      }
+
+      let column = "";
+      let dividend = columnIndex + 1;
+      while (dividend > 0) {
+        const remainder = (dividend - 1) % 26;
+        column = String.fromCharCode(65 + remainder) + column;
+        dividend = Math.floor((dividend - 1) / 26);
+      }
+
+      return {
+        range: `PRACTICA_ESCENARIO!${column}${rowIndex + 1}`,
+        values: [[value ?? ""]],
+      };
+    });
+
+    const sheetsResponse = await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId,
+      resource: {
+        valueInputOption: "RAW",
+        data,
+      },
+      key: process.env.key,
+    });
+
+    if (sheetsResponse.status === 200) {
+      return res
+        .status(200)
+        .json({ success: "Campos actualizados correctamente", status: true });
+    }
+
+    return res.status(400).json({
+      error: "Error al actualizar los campos",
+      status: false,
+    });
+  } catch (error) {
+    console.error("Error actualizando campos de práctica:", error);
+    return res.status(400).json({
+      error: error.message || "Error en la conexión",
+      status: false,
+    });
+  }
+});
+
 //Función para actualizar los datos de la práctica de la hoja de cálculo de Docencia y Servicio
 router.post("/updatePractice", async (req, res) => {
   try {
@@ -1294,7 +1529,7 @@ router.post("/updatePractice", async (req, res) => {
     const lastColumn = {
       ASIGNATURAS: "K",
       PRACTICAS: "K",
-      PRACTICA_ESCENARIO: "O",
+      PRACTICA_ESCENARIO: "R",
       PRACTICA_ESCENARIO_GRUPO: "M",
       ANEXOS_TEC: "AO",
       ESQUEMAS: "T",

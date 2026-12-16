@@ -73,7 +73,7 @@ const getSheetRange = (sheetName) => {
     PRACTICAS: "PRACTICAS!A1:K1000",
     PRACTICA_ESCENARIO: "PRACTICA_ESCENARIO!A1:R1000",
     PRACTICA_ESCENARIO_GRUPO: "PRACTICA_ESCENARIO_GRUPO!A1:M1000",
-    TOTAL_BENEFICIARIOS_ESCENARIO: "TOTAL_BENEFICIARIOS_ESCENARIO!A1:D1000",
+    TOTAL_BENEFICIARIOS_ESCENARIO: "TOTAL_BENEFICIARIOS_ESCENARIO!A1:E1000",
     ESQUEMAS: "ESQUEMAS!A1:T1000",
     HORARIIOS: "HORARIOS_PRACT!A1:O1000",
     HORARIOS: "HORARIOS!A1:S1000",
@@ -114,7 +114,7 @@ const handleSheetRequest = async (req, res, spreadsheetId) => {
           PRACTICAS: "PRACTICAS!A1:K1000",
           PRACTICA_ESCENARIO: "PRACTICA_ESCENARIO!A1:R1000",
           PRACTICA_ESCENARIO_GRUPO: "PRACTICA_ESCENARIO_GRUPO!A1:M1000",
-          TOTAL_BENEFICIARIOS_ESCENARIO: "TOTAL_BENEFICIARIOS_ESCENARIO!A1:D1000",
+          TOTAL_BENEFICIARIOS_ESCENARIO: "TOTAL_BENEFICIARIOS_ESCENARIO!A1:E1000",
           HORARIIOS: "HORARIOS_PRACT!A1:O1000",
           ESQUEMAS: "ESQUEMAS!A1:T1000",
           Esc_Practica: "ESC_PRACTICA!A1:T1000",
@@ -717,7 +717,7 @@ router.post("/docServ", async (req, res) => {
         range = "PRACTICA_ESCENARIO_GRUPO!A1:M1000";
         break;
       case "TOTAL_BENEFICIARIOS_ESCENARIO":
-        range = "TOTAL_BENEFICIARIOS_ESCENARIO!A1:D1000";
+        range = "TOTAL_BENEFICIARIOS_ESCENARIO!A1:E1000";
         break;
       case "ESQUEMAS":
         range = "ESQUEMAS!A1:T1000";
@@ -1291,21 +1291,35 @@ router.post("/sendPractice", async (req, res) => {
   }
 });
 
-router.post("/saveScenarioBeneficiaries", async (req, res) => {
+router.post("/saveScenarioTotals", async (req, res) => {
   try {
-    const { id_programa, id_escenario, total_estudiantes_beneficiados } =
-      req.body;
+    const { id_programa, id_escenario, totals } = req.body;
     const programId = String(id_programa || "").trim();
     const scenarioId = String(id_escenario || "").trim();
-    const total = String(total_estudiantes_beneficiados ?? "").trim();
+    const allowedTotalFields = new Set([
+      "total_estudiantes_beneficiados",
+      "total_estudiantes_practica_simultanea_sede",
+    ]);
 
+    if (!programId || !scenarioId || !totals || typeof totals !== "object" || Array.isArray(totals)) {
+      return res.status(400).json({
+        error: "Programa, escenario o totales no válidos",
+        status: false,
+      });
+    }
+
+    const entries = Object.entries(totals);
     if (
-      !programId ||
-      !scenarioId ||
-      (total !== "" && (!/^\d+$/.test(total) || Number(total) < 0))
+      !entries.length ||
+      entries.some(
+        ([field, value]) =>
+          !allowedTotalFields.has(field) ||
+          (value !== "" &&
+            (!/^\d+$/.test(String(value)) || Number(value) < 0)),
+      )
     ) {
       return res.status(400).json({
-        error: "Programa, escenario o total no válidos",
+        error: "Campos de total o valores no válidos",
         status: false,
       });
     }
@@ -1318,7 +1332,7 @@ router.post("/saveScenarioBeneficiaries", async (req, res) => {
         .replace(/[^a-z0-9]/g, "");
     const normalizeId = (value) => String(value || "").trim().toLowerCase();
     const spreadsheetId = "1hPcfadtsMrTOQmH-fDqk4d1pPDxYPbZ712Xv4ppEg3Y";
-    const range = "TOTAL_BENEFICIARIOS_ESCENARIO!A1:D1000";
+    const range = "TOTAL_BENEFICIARIOS_ESCENARIO!A1:E1000";
     const sheets = google.sheets({ version: "v4", auth: jwtClient });
     const responseSheet = await sheets.spreadsheets.values.get({
       spreadsheetId,
@@ -1335,11 +1349,12 @@ router.post("/saveScenarioBeneficiaries", async (req, res) => {
       scenario: headers.findIndex(
         (header) => normalizeHeader(header) === "idescenario",
       ),
-      total: headers.findIndex(
-        (header) =>
-          normalizeHeader(header) === "totalestudiantesbeneficiados",
-      ),
     };
+    entries.forEach(([field]) => {
+      columnIndexes[field] = headers.findIndex(
+        (header) => normalizeHeader(header) === normalizeHeader(field),
+      );
+    });
 
     if (Object.values(columnIndexes).some((index) => index < 0)) {
       return res.status(400).json({
@@ -1365,44 +1380,53 @@ router.post("/saveScenarioBeneficiaries", async (req, res) => {
       return column;
     };
 
-    let updatedRange;
-    let values;
     if (rowIndex > 0) {
-      updatedRange = `TOTAL_BENEFICIARIOS_ESCENARIO!${columnName(
-        columnIndexes.total,
-      )}${rowIndex + 1}`;
-      values = [[total]];
+      const data = entries.map(([field, value]) => ({
+        range: `TOTAL_BENEFICIARIOS_ESCENARIO!${columnName(
+          columnIndexes[field],
+        )}${rowIndex + 1}`,
+        values: [[String(value)]],
+      }));
+      const sheetsResponse = await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        resource: { valueInputOption: "RAW", data },
+        key: process.env.key,
+      });
+      if (sheetsResponse.status !== 200) {
+        return res.status(400).json({
+          error: "No se pudo guardar el total del escenario",
+          status: false,
+        });
+      }
     } else {
       const newRow = Array(headers.length).fill("");
       newRow[columnIndexes.id] = `${programId}-${scenarioId}`;
       newRow[columnIndexes.program] = programId;
       newRow[columnIndexes.scenario] = scenarioId;
-      newRow[columnIndexes.total] = total;
-      updatedRange = `TOTAL_BENEFICIARIOS_ESCENARIO!A${rows.length + 1}`;
-      values = [newRow];
-    }
-
-    const sheetsResponse = await sheets.spreadsheets.values.update({
-      spreadsheetId,
-      range: updatedRange,
-      valueInputOption: "RAW",
-      resource: { values },
-      key: process.env.key,
-    });
-
-    if (sheetsResponse.status === 200) {
-      return res.status(200).json({
-        success: "Total del escenario actualizado correctamente",
-        status: true,
+      entries.forEach(([field, value]) => {
+        newRow[columnIndexes[field]] = String(value);
       });
+      const sheetsResponse = await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range: `TOTAL_BENEFICIARIOS_ESCENARIO!A${rows.length + 1}`,
+        valueInputOption: "RAW",
+        resource: { values: [newRow] },
+        key: process.env.key,
+      });
+      if (sheetsResponse.status !== 200) {
+        return res.status(400).json({
+          error: "No se pudo guardar el total del escenario",
+          status: false,
+        });
+      }
     }
 
-    return res.status(400).json({
-      error: "No se pudo guardar el total del escenario",
-      status: false,
+    return res.status(200).json({
+      success: "Totales del escenario actualizados correctamente",
+      status: true,
     });
   } catch (error) {
-    console.error("Error guardando total de beneficiarios:", error);
+    console.error("Error guardando totales del escenario:", error);
     return res.status(400).json({
       error: error.message || "Error en la conexión",
       status: false,
@@ -1413,10 +1437,59 @@ router.post("/saveScenarioBeneficiaries", async (req, res) => {
 router.post("/updatePracticeFields", async (req, res) => {
   try {
     const { id, fields } = req.body;
-    const allowedFields = new Set([
-      "observa",
-      "actuaguiadoasesorado",
-      "actuaobservado",
+    const fieldHeaders = {
+      observa: [
+        "observa",
+        "observaalprofesorduracionensemanas",
+      ],
+      actuaguiadoasesorado: [
+        "actuaguiadoasesorado",
+        "actuaguiadoasesoradoconacompanamientodirectodeldocenteduracionensemanas",
+      ],
+      actuaobservado: [
+        "actuaobservado",
+        "actuaobservadoconacompanamientodirectodelprofesorduracionensemanas",
+      ],
+      maxestudiantessimultanea: [
+        "maxestudiantessimultanea",
+        "numeromaximodeestudiantesenpracticasimultanea",
+      ],
+      gruposestudiantesdia: [
+        "gruposestudiantesdia",
+        "numerodegruposdeestudiantesquerealizaranlapracticaorotacionaldia",
+        "numerodegruposdeestudiantesquerealizaranlapracticaorotacionaldiaenelescenario",
+      ],
+      maxestudiantesescenariodia: [
+        "maxestudiantesescenariodia",
+        "maximonumerodeestudiantesquepodriandesarrollarlapracticaorotacionporelescenarioaldia",
+      ],
+      gruposdiferentessemana: [
+        "gruposdiferentessemana",
+        "totaldegruposdediferentesestudiantesquepodriandesarrollarlapracticaorotacionenelescenarioalasemana",
+      ],
+      vecesprogramadaperiodo: [
+        "vecesprogramadaperiodo",
+        "numerodevecesqueseprogramaralapracticaorotacionalolargodelperiodoacademicodelprograma",
+      ],
+      maxbeneficiariospractica: [
+        "maxbeneficiariospractica",
+        "maximonumerodeestudiantesbeneficiariosdeles" +
+          "cenariodiscriminadoporpracticaorotacion",
+      ],
+      maxbeneficiariosperiodo: [
+        "maxbeneficiariosperiodo",
+        "maximonumerodeestudiantesbeneficiariosdelescenarioagrupadosporperiodoacademico",
+      ],
+    };
+    const allowedFields = new Set(Object.keys(fieldHeaders));
+    const integerFields = new Set([
+      "maxestudiantessimultanea",
+      "gruposestudiantesdia",
+      "maxestudiantesescenariodia",
+      "gruposdiferentessemana",
+      "vecesprogramadaperiodo",
+      "maxbeneficiariospractica",
+      "maxbeneficiariosperiodo",
     ]);
     const normalizeHeader = (value) =>
       String(value || "")
@@ -1440,12 +1513,14 @@ router.post("/updatePracticeFields", async (req, res) => {
             ((typeof value === "string" || typeof value === "number") &&
               String(value).trim() !== "" &&
               Number.isFinite(Number(value)) &&
-              Number(value) >= 0)
+              Number(value) >= 0 &&
+              (!integerFields.has(normalizeHeader(field)) ||
+                Number.isInteger(Number(value))))
           ),
       )
     ) {
       return res.status(400).json({
-        error: "Campos de delegación o duración no válidos",
+        error: "Campos de práctica o valores no válidos",
         status: false,
       });
     }
@@ -1472,8 +1547,8 @@ router.post("/updatePracticeFields", async (req, res) => {
     const data = entries.map(([field, value]) => {
       const normalizedField = normalizeHeader(field);
       const columnIndex = headers.findIndex(
-        (header, index) =>
-          index >= 15 && normalizeHeader(header) === normalizedField,
+        (header) =>
+          fieldHeaders[normalizedField]?.includes(normalizeHeader(header)),
       );
       if (columnIndex === -1) {
         throw new Error(`No se encontró la columna ${field}`);

@@ -71,7 +71,7 @@ const getSheetRange = (sheetName) => {
     Asig_X_Prog: "ASIG_X_PROG!A1:D1000",
     ASIGNATURAS: "ASIGNATURAS!A1:K1000",
     PRACTICAS: "PRACTICAS!A1:K1000",
-    PRACTICA_ESCENARIO: "PRACTICA_ESCENARIO!A1:R1000",
+    PRACTICA_ESCENARIO: "PRACTICA_ESCENARIO!A1:S1000",
     PRACTICA_ESCENARIO_GRUPO: "PRACTICA_ESCENARIO_GRUPO!A1:M1000",
     TOTAL_BENEFICIARIOS_ESCENARIO: "TOTAL_BENEFICIARIOS_ESCENARIO!A1:E1000",
     ESQUEMAS: "ESQUEMAS!A1:T1000",
@@ -112,7 +112,7 @@ const handleSheetRequest = async (req, res, spreadsheetId) => {
           Asig_X_Prog: "ASIG_X_PROG!A1:D1000",
           ASIGNATURAS: "ASIGNATURAS!A1:K1000",
           PRACTICAS: "PRACTICAS!A1:K1000",
-          PRACTICA_ESCENARIO: "PRACTICA_ESCENARIO!A1:R1000",
+          PRACTICA_ESCENARIO: "PRACTICA_ESCENARIO!A1:S1000",
           PRACTICA_ESCENARIO_GRUPO: "PRACTICA_ESCENARIO_GRUPO!A1:M1000",
           TOTAL_BENEFICIARIOS_ESCENARIO: "TOTAL_BENEFICIARIOS_ESCENARIO!A1:E1000",
           HORARIIOS: "HORARIOS_PRACT!A1:O1000",
@@ -711,7 +711,7 @@ router.post("/docServ", async (req, res) => {
         range = "PRACTICAS!A1:K1000";
         break;
       case "PRACTICA_ESCENARIO":
-        range = "PRACTICA_ESCENARIO!A1:R1000";
+        range = "PRACTICA_ESCENARIO!A1:S1000";
         break;
       case "PRACTICA_ESCENARIO_GRUPO":
         range = "PRACTICA_ESCENARIO_GRUPO!A1:M1000";
@@ -1480,6 +1480,7 @@ router.post("/updatePracticeFields", async (req, res) => {
         "maxbeneficiariosperiodo",
         "maximonumerodeestudiantesbeneficiariosdelescenarioagrupadosporperiodoacademico",
       ],
+      actividadeseditadas: ["actividadeseditadas"],
     };
     const allowedFields = new Set(Object.keys(fieldHeaders));
     const integerFields = new Set([
@@ -1491,6 +1492,7 @@ router.post("/updatePracticeFields", async (req, res) => {
       "maxbeneficiariospractica",
       "maxbeneficiariosperiodo",
     ]);
+    const textFields = new Set(["actividadeseditadas"]);
     const normalizeHeader = (value) =>
       String(value || "")
         .normalize("NFD")
@@ -1508,15 +1510,17 @@ router.post("/updatePracticeFields", async (req, res) => {
       entries.some(
         ([field, value]) =>
           !allowedFields.has(normalizeHeader(field)) ||
-          !(
-            value === "" ||
-            ((typeof value === "string" || typeof value === "number") &&
-              String(value).trim() !== "" &&
-              Number.isFinite(Number(value)) &&
-              Number(value) >= 0 &&
-              (!integerFields.has(normalizeHeader(field)) ||
-                Number.isInteger(Number(value))))
-          ),
+          (textFields.has(normalizeHeader(field))
+            ? typeof value !== "string"
+            : !(
+                value === "" ||
+                ((typeof value === "string" || typeof value === "number") &&
+                  String(value).trim() !== "" &&
+                  Number.isFinite(Number(value)) &&
+                  Number(value) >= 0 &&
+                  (!integerFields.has(normalizeHeader(field)) ||
+                    Number.isInteger(Number(value))))
+              )),
       )
     ) {
       return res.status(400).json({
@@ -1526,7 +1530,7 @@ router.post("/updatePracticeFields", async (req, res) => {
     }
 
     const spreadsheetId = "1hPcfadtsMrTOQmH-fDqk4d1pPDxYPbZ712Xv4ppEg3Y";
-    const range = "PRACTICA_ESCENARIO!A1:R1000";
+    const range = "PRACTICA_ESCENARIO!A1:S1000";
     const sheets = google.sheets({ version: "v4", auth: jwtClient });
     const responseSheet = await sheets.spreadsheets.values.get({
       spreadsheetId,

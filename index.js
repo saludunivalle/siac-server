@@ -1539,9 +1539,13 @@ router.post("/updatePracticeFields", async (req, res) => {
     });
     const rows = responseSheet.data.values || [];
     const headers = rows[0] || [];
+    const normalizeId = (value) =>
+      String(value || "")
+        .trim()
+        .toLowerCase();
     const rowIndex = rows.findIndex(
       (row, index) =>
-        index > 0 && String(row[0] || "").trim() === String(id).trim(),
+        index > 0 && normalizeId(row[0]) === normalizeId(id),
     );
 
     if (rowIndex === -1) {
